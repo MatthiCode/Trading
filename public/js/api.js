@@ -1,12 +1,19 @@
 // Accès aux cours + abonnement temps réel (polling léger).
+// Deux modes, choisis automatiquement au démarrage :
+//  - « serveur »    : l'app est servie par server.js, qui relaie les cours (./api/…)
+//  - « navigateur » : hébergement statique (GitHub Pages), le navigateur va chercher
+//                     les cours lui-même (voir sources.js)
+import { createMarket } from './market.js';
+import * as sources from './sources.js';
+
 const listeners = new Set();
 export const prices = new Map(); // symbol → quote
-export const status = { online: true, demo: false, lastUpdate: 0, error: null };
+export const status = { online: true, demo: false, mode: null, lastUpdate: 0, error: null };
 
 const wanted = new Map(); // owner → Set(symbols)
 let timer = null;
 let inflight = null;
-const POLL_MS = 10_000;
+let market = null;
 
 async function getJSON(url) {
   const res = await fetch(url, { cache: 'no-store' });
@@ -15,11 +22,31 @@ async function getJSON(url) {
   return body;
 }
 
+let modePromise = null;
+export function init() {
+  modePromise ??= (async () => {
+    try {
+      const res = await fetch('./api/health', { cache: 'no-store' });
+      const h = await res.json();
+      if (res.ok && h.ok) {
+        status.mode = 'server';
+        status.demo = !!h.demo;
+        return status.mode;
+      }
+    } catch {
+      /* pas de serveur : hébergement statique */
+    }
+    status.mode = 'browser';
+    market = createMarket({ yahoo: sources.yahoo, binance: sources.binance, quoteTtl: 15_000 });
+    return status.mode;
+  })();
+  return modePromise;
+}
+
 export function onPrices(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
-
 function emit(changed) {
   for (const fn of listeners) fn(changed);
 }
@@ -32,11 +59,30 @@ export function watch(owner, symbols) {
 export function unwatch(owner) {
   wanted.delete(owner);
 }
-
 function allWanted() {
   const s = new Set();
   for (const set of wanted.values()) for (const x of set) s.add(x);
   return [...s];
+}
+
+async function fetchQuotes(symbols) {
+  if ((await init()) === 'server') {
+    const out = {};
+    for (let i = 0; i < symbols.length; i += 40) {
+      const chunk = symbols.slice(i, i + 40);
+      const data = await getJSON(`./api/quotes?symbols=${encodeURIComponent(chunk.join(','))}`);
+      status.demo = !!data.demo;
+      Object.assign(out, data.quotes || {});
+    }
+    return out;
+  }
+  const results = await Promise.allSettled(symbols.map((s) => market.quote(s)));
+  const out = {};
+  results.forEach((r, i) => r.status === 'fulfilled' && (out[symbols[i]] = r.value));
+  if (symbols.length && !Object.keys(out).length) {
+    throw new Error(results.find((r) => r.status === 'rejected')?.reason?.message || 'Marchés injoignables');
+  }
+  return out;
 }
 
 export async function refresh(symbols = allWanted()) {
@@ -44,18 +90,12 @@ export async function refresh(symbols = allWanted()) {
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const chunks = [];
-      for (let i = 0; i < symbols.length; i += 40) chunks.push(symbols.slice(i, i + 40));
+      const quotes = await fetchQuotes(symbols);
       const changed = new Set();
-      for (const chunk of chunks) {
-        const data = await getJSON(`/api/quotes?symbols=${encodeURIComponent(chunk.join(','))}`);
-        status.demo = !!data.demo;
-        for (const [sym, q] of Object.entries(data.quotes || {})) {
-          const old = prices.get(sym);
-          q.prevPrice = old?.price;
-          prices.set(sym, q);
-          changed.add(sym);
-        }
+      for (const [sym, q] of Object.entries(quotes)) {
+        q.prevPrice = prices.get(sym)?.price;
+        prices.set(sym, q);
+        changed.add(sym);
       }
       status.online = true;
       status.error = null;
@@ -72,11 +112,13 @@ export async function refresh(symbols = allWanted()) {
   return inflight;
 }
 
-export function startPolling() {
+export async function startPolling() {
   stopPolling();
+  // Plus espacé en mode navigateur pour ménager les relais publics
+  const ms = (await init()) === 'server' ? 10_000 : 20_000;
   timer = setInterval(() => {
     if (document.visibilityState === 'visible') refresh();
-  }, POLL_MS);
+  }, ms);
 }
 export function stopPolling() {
   clearInterval(timer);
@@ -86,22 +128,20 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refresh();
 });
 
-export async function quoteOnce(symbol) {
-  if (!prices.has(symbol)) await refresh([symbol]);
-  return prices.get(symbol);
-}
-
 const chartCache = new Map();
 export async function getChart(symbol, range) {
   const key = symbol + range;
   const hit = chartCache.get(key);
   if (hit && Date.now() - hit.t < (range === '1d' ? 20_000 : 120_000)) return hit.data;
-  const data = await getJSON(`/api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`);
+  const data =
+    (await init()) === 'server'
+      ? await getJSON(`./api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`)
+      : await market.chart(symbol, range);
   chartCache.set(key, { t: Date.now(), data });
   return data;
 }
 
 export async function search(q) {
-  const data = await getJSON(`/api/search?q=${encodeURIComponent(q)}`);
-  return data.results || [];
+  if ((await init()) === 'server') return (await getJSON(`./api/search?q=${encodeURIComponent(q)}`)).results || [];
+  return market.search(q);
 }

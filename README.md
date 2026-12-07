@@ -11,9 +11,21 @@ Apprenez à investir avec **1 000 € virtuels**, sur les **vrais cours du march
 - Micro-interactions : bouton « maintenir pour confirmer », courbes animées et explorables au doigt,
   chiffres qui défilent, flash des prix en direct, retours haptiques, application installable (PWA).
 
-## Lancer
+## En ligne (GitHub Pages)
 
-Node.js 18 ou plus, aucune dépendance à installer.
+👉 **https://matthicode.github.io/Trading/** (redirige vers `/Trading/public/`)
+
+Sans serveur, c’est le navigateur qui va chercher les cours :
+- **Crypto** : API publique de Binance, appelée directement.
+- **Actions, ETF, matières premières, recherche** : Yahoo Finance, via des relais CORS publics
+  (corsproxy.io, allorigins, codetabs, corsfix) essayés dans l’ordre. Le dernier relais qui a
+  fonctionné est mémorisé. Ces relais gratuits peuvent être lents ou indisponibles par moments :
+  l’app l’indique et réessaie toute seule.
+
+## Lancer en local
+
+Node.js 18 ou plus, aucune dépendance à installer. Avec le serveur, les cours passent par lui
+(plus rapide et plus fiable que les relais publics).
 
 ```bash
 npm start          # cours réels → http://localhost:3000
@@ -26,7 +38,10 @@ Sur mobile : ouvrez l’adresse dans le navigateur puis « Ajouter à l’écran
 
 | Élément | Détail |
 | --- | --- |
-| `server.js` | Sert l’application et relaie Yahoo Finance (`/api/quotes`, `/api/chart`, `/api/search`) avec cache et conversion en euros. |
+| `server.js` | Sert l’application et relaie les cours (`/api/quotes`, `/api/chart`, `/api/search`). Facultatif. |
+| `public/js/market.js` | Cours, graphiques, recherche et conversion en euros — logique commune au serveur et au navigateur. |
+| `public/js/sources.js` | Mode sans serveur : appels Binance directs et Yahoo via relais CORS. |
+| `public/js/api.js` | Détecte le mode (serveur ou navigateur) et rafraîchit les cours en direct. |
 | `public/js/store.js` | Règles du jeu : ordres, valeur du portefeuille, remise à zéro, récap de midi. Sauvegarde dans le navigateur (localStorage). |
 | `public/js/app.js` | Écrans : Portefeuille, Marchés, Fiche actif, Ordre, Activité, Récap. |
 | `public/js/chart.js` | Courbes SVG interactives et mini-courbes. |

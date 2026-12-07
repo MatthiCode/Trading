@@ -8,6 +8,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMarket } from './public/js/market.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, 'public');
@@ -18,25 +19,11 @@ const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 
-// ---------------------------------------------------------------- cache ----
-const cache = new Map(); // clé → { t, ttl, value | promise }
+// ------------------------------------------------------------ données ----
+// La logique (cours, graphiques, conversion en euros) est partagée avec le
+// navigateur : voir public/js/market.js.
 
-function cached(key, ttlMs, fn) {
-  const hit = cache.get(key);
-  const now = Date.now();
-  if (hit && now - hit.t < hit.ttl) return hit.promise;
-  const promise = fn().catch((err) => {
-    cache.delete(key); // on ne garde pas les erreurs
-    throw err;
-  });
-  cache.set(key, { t: now, ttl: ttlMs, promise });
-  if (cache.size > 2000) {
-    for (const [k, v] of cache) if (now - v.t > v.ttl) cache.delete(k);
-  }
-  return promise;
-}
-
-async function yahoo(pathAndQuery) {
+async function yahooFetch(pathAndQuery) {
   let lastErr;
   for (const host of HOSTS) {
     try {
@@ -44,146 +31,25 @@ async function yahoo(pathAndQuery) {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
         signal: AbortSignal.timeout(8000),
       });
-      if (res.status === 404) {
-        const err = new Error('Symbole introuvable');
-        err.status = 404;
-        throw err;
-      }
+      if (res.status === 404) return await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(`Yahoo HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
-      if (err.status === 404) throw err;
       lastErr = err;
     }
   }
   throw lastErr;
 }
 
-// ------------------------------------------------------------ données ----
-const RANGES = {
-  '1d': { interval: '5m', ttl: 15_000 },
-  '5d': { interval: '30m', ttl: 60_000 },
-  '1mo': { interval: '60m', ttl: 5 * 60_000 },
-  '1y': { interval: '1d', ttl: 30 * 60_000 },
-  '5y': { interval: '1wk', ttl: 60 * 60_000 },
-};
-
-async function rawChart(symbol, range) {
-  const cfg = RANGES[range];
-  if (!cfg) throw new Error('Période invalide');
-  return cached(`chart:${symbol}:${range}`, cfg.ttl, async () => {
-    if (DEMO) return demoChart(symbol, range);
-    const q = `/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${cfg.interval}&includePrePost=false`;
-    const json = await yahoo(q);
-    const result = json?.chart?.result?.[0];
-    if (!result) {
-      const err = new Error(json?.chart?.error?.description || 'Symbole introuvable');
-      err.status = 404;
-      throw err;
-    }
-    const meta = result.meta || {};
-    const ts = result.timestamp || [];
-    const closes = result.indicators?.quote?.[0]?.close || [];
-    const points = [];
-    for (let i = 0; i < ts.length; i++) {
-      if (closes[i] != null && Number.isFinite(closes[i])) points.push([ts[i] * 1000, closes[i]]);
-    }
-    return { meta, points };
-  });
-}
-
-// Devises cotées en centièmes (pence, cents…)
-const MINOR = { GBp: ['GBP', 100], GBX: ['GBP', 100], ZAc: ['ZAR', 100], ILA: ['ILS', 100] };
-
-async function fxToEur(currency) {
-  if (!currency || currency === 'EUR') return { div: 1 };
-  let cur = currency;
-  let minor = 1;
-  if (MINOR[currency]) [cur, minor] = MINOR[currency];
-  if (cur === 'EUR') return { div: minor };
-  const rate = await cached(`fx:${cur}`, 60_000, async () => {
-    if (DEMO) return demoFx(cur);
-    const { meta, points } = await rawChart(`EUR${cur}=X`, '1d');
-    const r = meta.regularMarketPrice ?? points.at(-1)?.[1];
-    if (!r) throw new Error(`Taux ${cur} indisponible`);
-    return r;
-  });
-  return { div: rate * minor };
-}
-
-function isMarketOpen(meta) {
-  const type = meta.instrumentType;
-  if (type === 'CRYPTOCURRENCY' || type === 'CURRENCY') return true;
-  const reg = meta.currentTradingPeriod?.regular;
-  if (!reg) return false;
-  const now = Date.now() / 1000;
-  return now >= reg.start && now < reg.end;
-}
-
-function downsample(points, max) {
-  if (points.length <= max) return points;
-  const step = (points.length - 1) / (max - 1);
-  const out = [];
-  for (let i = 0; i < max; i++) out.push(points[Math.round(i * step)]);
-  return out;
-}
-
-const round = (n, d = 6) => (n == null ? null : Math.round(n * 10 ** d) / 10 ** d);
-
-async function quote(symbol) {
-  const { meta, points } = await rawChart(symbol, '1d');
-  const { div } = await fxToEur(meta.currency);
-  const price = meta.regularMarketPrice ?? points.at(-1)?.[1];
-  const prev = meta.previousClose ?? meta.chartPreviousClose ?? points[0]?.[1] ?? price;
-  if (price == null) throw new Error('Cours indisponible');
-  return {
-    symbol: meta.symbol || symbol,
-    name: meta.longName || meta.shortName || symbol,
-    shortName: meta.shortName || meta.longName || symbol,
-    type: meta.instrumentType || 'EQUITY',
-    exchange: meta.fullExchangeName || meta.exchangeName || '',
-    currency: meta.currency || 'EUR',
-    price: round(price / div),
-    prevClose: round(prev / div),
-    nativePrice: price,
-    dayHigh: meta.regularMarketDayHigh != null ? round(meta.regularMarketDayHigh / div) : null,
-    dayLow: meta.regularMarketDayLow != null ? round(meta.regularMarketDayLow / div) : null,
-    marketOpen: isMarketOpen(meta),
-    time: (meta.regularMarketTime || Date.now() / 1000) * 1000,
-    spark: downsample(points, 48).map(([, p]) => round(p / div)),
-    demo: DEMO || undefined,
-  };
-}
-
-async function chart(symbol, range) {
-  const { meta, points } = await rawChart(symbol, range);
-  const { div } = await fxToEur(meta.currency);
-  const prev =
-    range === '1d' ? meta.previousClose ?? meta.chartPreviousClose : meta.chartPreviousClose ?? points[0]?.[1];
-  const pts = downsample(points, 300).map(([t, p]) => [t, round(p / div)]);
-  // Le dernier point suit le cours en direct
-  const live = meta.regularMarketPrice;
-  if (range === '1d' && live != null && pts.length) pts[pts.length - 1] = [pts.at(-1)[0], round(live / div)];
-  return { symbol, range, prevClose: prev != null ? round(prev / div) : null, points: pts };
-}
-
-const TRADABLE = new Set(['EQUITY', 'ETF', 'CRYPTOCURRENCY', 'MUTUALFUND']);
-
-async function search(q) {
-  return cached(`search:${q.toLowerCase()}`, 60 * 60_000, async () => {
-    if (DEMO) return demoSearch(q);
-    const json = await yahoo(
-      `/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=12&newsCount=0&listsCount=0&lang=fr-FR&region=FR`,
-    );
-    return (json.quotes || [])
-      .filter((r) => r.symbol && TRADABLE.has(r.quoteType))
-      .map((r) => ({
-        symbol: r.symbol,
-        name: r.longname || r.shortname || r.symbol,
-        type: r.quoteType,
-        exchange: r.exchDisp || r.exchange || '',
-      }));
-  });
+async function binanceFetch(pathAndQuery) {
+  const res = await fetch('https://data-api.binance.vision' + pathAndQuery, { signal: AbortSignal.timeout(6000) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(json.msg || `Binance HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
 }
 
 // ----------------------------------------------------------- mode démo ----
@@ -254,6 +120,37 @@ function demoChart(symbol, range) {
     points,
   };
 }
+function demoYahoo(p) {
+  const u = new URL(p, 'http://demo');
+  if (u.pathname.startsWith('/v1/finance/search')) {
+    return {
+      quotes: demoSearch(u.searchParams.get('q') || '').map((r) => ({
+        symbol: r.symbol, longname: r.name, quoteType: 'EQUITY', exchDisp: 'Démo',
+      })),
+    };
+  }
+  const symbol = decodeURIComponent(u.pathname.split('/').pop());
+  const fx = /^EUR([A-Z]{3})=X$/.exec(symbol);
+  if (fx) {
+    const meta = { symbol, currency: fx[1], instrumentType: 'CURRENCY', regularMarketPrice: demoFx(fx[1]) };
+    return { chart: { result: [{ meta, timestamp: [], indicators: { quote: [{ close: [] }] } }] } };
+  }
+  const { meta, points } = demoChart(symbol, u.searchParams.get('range') || '1d');
+  return {
+    chart: {
+      result: [{
+        meta,
+        timestamp: points.map((x) => Math.floor(x[0] / 1000)),
+        indicators: { quote: [{ close: points.map((x) => x[1]) }] },
+      }],
+    },
+  };
+}
+
+const market = DEMO
+  ? createMarket({ yahoo: async (p) => demoYahoo(p) })
+  : createMarket({ yahoo: yahooFetch, binance: binanceFetch });
+
 function demoSearch(q) {
   const s = q.toUpperCase();
   return Object.keys(DEMO_BASE)
@@ -286,7 +183,7 @@ async function api(url, res) {
       const symbols = [...new Set((url.searchParams.get('symbols') || '').split(',').filter(Boolean))]
         .filter((s) => SYMBOL_RE.test(s))
         .slice(0, 60);
-      const results = await Promise.allSettled(symbols.map(quote));
+      const results = await Promise.allSettled(symbols.map((s) => market.quote(s)));
       const quotes = {};
       const errors = {};
       results.forEach((r, i) => {
@@ -300,12 +197,12 @@ async function api(url, res) {
       const symbol = url.searchParams.get('symbol') || '';
       const range = url.searchParams.get('range') || '1d';
       if (!SYMBOL_RE.test(symbol)) return send(res, 400, { error: 'Symbole invalide' });
-      return send(res, 200, await chart(symbol, range));
+      return send(res, 200, await market.chart(symbol, range));
     }
     if (url.pathname === '/api/search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 40);
       if (!q) return send(res, 200, { results: [] });
-      return send(res, 200, { results: await search(q) });
+      return send(res, 200, { results: await market.search(q) });
     }
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, demo: DEMO });
     return send(res, 404, { error: 'Introuvable' });

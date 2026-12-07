@@ -674,7 +674,8 @@ function renderAsset(symbol) {
       tween(el, q.price, (n) => (q.price < 1 ? f.fmtEUR(n) : heroFmt(n)), 500);
       let base = q.prevClose;
       if (range !== '1d' && chartData?.points?.length) base = chartData.points[0][1];
-      setDelta($('#a-delta'), q.price - base, base ? q.price / base - 1 : 0, RANGE_LABEL[range]);
+      const when = range === '1d' && q.type === 'CRYPTOCURRENCY' ? 'sur 24 h' : RANGE_LABEL[range];
+      setDelta($('#a-delta'), q.price - base, base ? q.price / base - 1 : 0, when);
     }
 
     const pos = state.positions[symbol];
@@ -693,11 +694,12 @@ function renderAsset(symbol) {
         </div>`;
     } else $('#a-position').innerHTML = '';
 
+    const crypto = q.type === 'CRYPTOCURRENCY';
     const stats = [
-      ['Clôture veille', f.fmtEUR(q.prevClose)],
-      ['Variation jour', f.fmtPct(q.price / q.prevClose - 1)],
-      q.dayHigh != null && ['Plus haut jour', f.fmtEUR(q.dayHigh)],
-      q.dayLow != null && ['Plus bas jour', f.fmtEUR(q.dayLow)],
+      [crypto ? 'Il y a 24 h' : 'Clôture veille', f.fmtEUR(q.prevClose)],
+      [crypto ? 'Variation 24 h' : 'Variation jour', f.fmtPct(q.price / q.prevClose - 1)],
+      q.dayHigh != null && [crypto ? 'Plus haut 24 h' : 'Plus haut jour', f.fmtEUR(q.dayHigh)],
+      q.dayLow != null && [crypto ? 'Plus bas 24 h' : 'Plus bas jour', f.fmtEUR(q.dayLow)],
       ['Devise d’origine', q.currency],
       ['Place', q.exchange || '—'],
     ].filter(Boolean);
@@ -1032,8 +1034,8 @@ async function notify(title, body) {
   if (!state.notif || !('Notification' in window) || Notification.permission !== 'granted') return;
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) reg.showNotification(title, { body, icon: '/icon.svg', badge: '/icon.svg', tag: 'recap' });
-    else new Notification(title, { body, icon: '/icon.svg' });
+    if (reg) reg.showNotification(title, { body, icon: './icon.svg', badge: './icon.svg', tag: 'recap' });
+    else new Notification(title, { body, icon: './icon.svg' });
   } catch {
     /* ignore */
   }
@@ -1074,13 +1076,13 @@ function openHelp() {
     <p class="lead">Un jeu pour apprendre à investir, sans risquer un centime.</p>
     <ol class="help-list">
       <li><span class="n">1</span><div><b>1 000 € virtuels</b><span>C’est votre capital de départ. Impossible d’en ajouter : il ne grandit que grâce à vos placements.</span></div></li>
-      <li><span class="n">2</span><div><b>Les vrais cours, en direct</b><span>ETF, actions, crypto et matières premières suivent le marché réel (mise à jour toutes les 10 s, jusqu’à 15 min de différé selon la place). Tout est converti en euros.</span></div></li>
+      <li><span class="n">2</span><div><b>Les vrais cours, en direct</b><span>ETF, actions, crypto et matières premières suivent le marché réel (mise à jour toutes les 10 à 20 s, jusqu’à 15 min de différé selon la place). Tout est converti en euros.</span></div></li>
       <li><span class="n">3</span><div><b>Achetez au montant</b><span>Choisissez combien d’euros investir : les fractions de parts sont autorisées. Aucuns frais.</span></div></li>
       <li><span class="n">4</span><div><b>Récap chaque jour à midi</b><span>Vos gains ou pertes depuis le dernier récap, vos meilleurs et moins bons placements.</span></div></li>
       <li><span class="n">5</span><div><b>À zéro ? On recommence</b><span>Si votre portefeuille tombe sous 1 €, vous êtes recrédité de 1 000 € et une nouvelle partie commence.</span></div></li>
     </ol>
     ${notifSupported ? `<div class="switch-row"><div><b style="font-size:15px">Notification à midi</b><div class="muted" style="font-size:13px">Quand l’app est ouverte ou installée</div></div><button class="switch" id="notif" role="switch" aria-checked="${state.notif && Notification.permission === 'granted'}" aria-label="Notification à midi"></button></div>` : ''}
-    <p class="muted" style="font-size:12px;margin:16px 0 20px">Données de marché : Yahoo Finance. Application pédagogique, ceci n’est pas un conseil en investissement.</p>
+    <p class="muted" style="font-size:12px;margin:16px 0 20px">Données de marché : Yahoo Finance et Binance (crypto). Application pédagogique, ceci n’est pas un conseil en investissement.</p>
     <button class="btn block ghost" id="h-ok">Compris</button>
   `);
   $('#h-ok', s.el).addEventListener('click', () => s.close());
@@ -1193,7 +1195,10 @@ function updateStatus() {
   const banner = $('#banner');
   if (!api.status.online) {
     banner.hidden = false;
-    banner.textContent = 'Marchés injoignables pour le moment. Nouvelle tentative automatique…';
+    banner.textContent =
+      api.status.mode === 'browser'
+        ? 'Cours momentanément indisponibles (les relais de données ne répondent pas). Nouvelle tentative automatique…'
+        : 'Marchés injoignables pour le moment. Nouvelle tentative automatique…';
   } else if (api.status.demo) {
     banner.hidden = false;
     banner.textContent = 'Mode démo : les cours sont simulés.';
@@ -1220,21 +1225,11 @@ scheduleNoon();
 setInterval(maybeRecap, 60_000);
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (scheduleNoon(), maybeRecap()));
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 
 if (!state.onboarded) onboarding();
 route();
-fetch('/api/health')
-  .then((r) => r.json())
-  .then((h) => {
-    api.status.demo = !!h.demo;
-    api.status.online = true;
-    updateStatus();
-  })
-  .catch(() => {
-    api.status.online = false;
-    updateStatus();
-  });
+api.init().then(updateStatus);
 // Portefeuille sans position : on peut vérifier tout de suite
 if (store.holdings(api.prices).complete) {
   checkZero();
