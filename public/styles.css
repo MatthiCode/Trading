@@ -59,6 +59,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 a { color: inherit; text-decoration: none; }
 svg { stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 svg .fill { fill: currentColor; stroke: none; }
+/* Papicons : icônes pleines */
+svg.pi { fill: currentColor; stroke: none; flex: none; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 6px; }
 .num { font-variant-numeric: tabular-nums; }
@@ -159,7 +161,7 @@ svg .fill { fill: currentColor; stroke: none; }
 .tab svg { width: 24px; height: 24px; transition: transform 300ms var(--spring); }
 .tab:active { transform: scale(0.94); }
 .tab.active { color: var(--fg); }
-.tab.active svg { transform: translateY(-1px) scale(1.06); stroke-width: 2; }
+.tab.active svg { transform: translateY(-1px) scale(1.08); }
 
 /* ------------------------------------------------------------ typographie */
 .eyebrow { font-size: 13px; color: var(--muted); font-weight: 500; letter-spacing: 0.01em; }
@@ -413,7 +415,8 @@ svg .fill { fill: currentColor; stroke: none; }
 .hold-hint { text-align: center; font-size: 12px; color: var(--faint); margin-top: 8px; }
 
 .check { width: 22px; height: 22px; }
-.check path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 420ms var(--ease) forwards 80ms; }
+.check { animation: checkPop 460ms var(--spring) both 60ms; }
+@keyframes checkPop { from { transform: scale(0) rotate(-25deg); opacity: 0; } }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 
 /* --------------------------------------------------------------- récap */

@@ -1,7 +1,7 @@
 // Service worker : l'app s'ouvre même hors ligne (dernière version connue).
 // Chemins relatifs : fonctionne à la racine d'un domaine comme dans un sous-dossier (GitHub Pages).
-const CACHE = 'virtuel-v3';
-const SHELL = ['./', 'styles.css', 'js/app.js', 'js/api.js', 'js/market.js', 'js/sources.js', 'js/snapshot.js', 'js/store.js', 'js/chart.js', 'js/format.js', 'js/catalog.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'virtuel-v4';
+const SHELL = ['./', 'styles.css', 'js/app.js', 'js/api.js', 'js/market.js', 'js/sources.js', 'js/snapshot.js', 'js/papicons.js', 'js/store.js', 'js/chart.js', 'js/format.js', 'js/catalog.js', 'icon.svg', 'manifest.webmanifest'];
 const scoped = (p) => new URL(p, self.registration.scope).href;
 
 self.addEventListener('install', (e) => {

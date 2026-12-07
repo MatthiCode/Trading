@@ -4,6 +4,7 @@ import { state, START_CASH } from './store.js';
 import { createChart, spark } from './chart.js';
 import { CATALOG, CATEGORIES, TYPE_LABEL, catalogName } from './catalog.js';
 import * as f from './format.js';
+import { papicon } from './papicons.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -58,17 +59,19 @@ function setDelta(el, abs, pct, when) {
   el.innerHTML = deltaHTML(abs, pct, when);
 }
 const icons = {
-  check: '<svg class="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.4"/></svg>',
-  buy: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',
-  sell: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
-  reset: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
-  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
-  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>',
-  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
-  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke-width="2.2"/></svg>',
-  chev: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg>',
-  wallet: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><rect x="4" y="8" width="16" height="11" rx="2.5"/><circle cx="16" cy="13.5" r="1" class="fill"/></svg>',
-  hold: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5" opacity=".5"/></svg>',
+  check: papicon('Check', null, 'check'),
+  buy: papicon('ArrowDown'),
+  sell: papicon('ArrowUp'),
+  reset: papicon('Sparkles'),
+  clock: papicon('Clock'),
+  sun: papicon('Sun'),
+  search: papicon('Search'),
+  x: papicon('Cross'),
+  chev: papicon('ChevronRight', 18),
+  wallet: papicon('PiggyBank', 24),
+  hold: papicon('Bolt'),
+  tip: papicon('Lightbulb'),
+  bell: papicon('Bell'),
 };
 
 // --------------------------------------------------------------- toasts ----
@@ -1021,17 +1024,23 @@ function openRecap(r, fresh = false) {
 let recapBusy = false;
 async function maybeRecap() {
   if (recapBusy || !state.onboarded || !store.recapDue()) return;
-  const syms = Object.keys(state.positions);
-  if (syms.length) {
-    await api.refresh(syms);
-    if (!store.holdings(api.prices).complete) return; // on attend d'avoir tous les cours
-  }
+  // Verrou pris AVANT d'attendre les cours : sinon plusieurs appels simultanés
+  // passeraient tous le contrôle et ouvriraient plusieurs récaps.
   recapBusy = true;
-  const r = store.makeRecap(api.prices);
-  openRecap(r, true);
-  notify('Votre récap de midi est prêt', `${f.fmtSigned(r.change)} (${f.fmtPct(r.pct)}) · valeur ${f.fmtMoney(r.to)}`);
-  recapBusy = false;
-  scheduleNoon();
+  try {
+    const syms = Object.keys(state.positions);
+    if (syms.length) {
+      await api.refresh(syms);
+      if (!store.holdings(api.prices).complete) return; // on attend d'avoir tous les cours
+    }
+    if (!store.recapDue()) return;
+    const r = store.makeRecap(api.prices);
+    openRecap(r, true);
+    notify('Votre récap de midi est prêt', `${f.fmtSigned(r.change)} (${f.fmtPct(r.pct)}) · valeur ${f.fmtMoney(r.to)}`);
+    scheduleNoon();
+  } finally {
+    recapBusy = false;
+  }
 }
 
 let noonTimer;
@@ -1111,7 +1120,7 @@ function openHelp() {
     sw.setAttribute('aria-checked', on);
     state.notif = on;
     store.save();
-    if (on) toast('Rendez-vous demain à midi', icons.clock);
+    if (on) toast('Rendez-vous demain à midi', icons.bell);
     else toast('Notifications refusées par le navigateur', icons.x);
   });
 }
@@ -1142,7 +1151,7 @@ function onboarding() {
         <p>ETF, actions françaises et américaines, crypto, or : les prix suivent la bourse réelle.</p>
       </section>
       <section class="onb-slide">
-        <div class="onb-art"><div class="stamp" style="width:120px;height:120px;animation:none"><svg viewBox="0 0 24 24" style="width:56px;height:56px"><circle cx="12" cy="12" r="8.5"/><path d="M12 6.5V12" /></svg></div></div>
+        <div class="onb-art"><div class="stamp" style="width:120px;height:120px;animation:none">${papicon('Clock', 56, 'onb-clock')}</div></div>
         <h1>Chaque jour à midi, votre récap.</h1>
         <p>Gains, pertes, meilleur placement. Et si vous tombez à zéro, on vous recrédite 1 000 €.</p>
       </section>
@@ -1166,9 +1175,10 @@ function onboarding() {
       $('#onb-dot', wrap).style.opacity = 1;
     }
     if (i === 2) {
-      const hand = $('.onb-slide:nth-child(3) path', wrap);
-      hand.animate([{ transform: 'rotate(-180deg)' }, { transform: 'rotate(0)' }], { duration: 900, easing: 'cubic-bezier(.34,1.56,.64,1)', transformOrigin: '12px 12px' });
-      hand.style.transformOrigin = '12px 12px';
+      $('.onb-clock', wrap)?.animate([{ transform: 'rotate(-200deg) scale(.6)' }, { transform: 'rotate(0) scale(1)' }], {
+        duration: 900,
+        easing: 'cubic-bezier(.34,1.56,.64,1)',
+      });
     }
   };
   const coin = $('#onb-coin', wrap);
@@ -1195,7 +1205,7 @@ function onboarding() {
   });
 }
 function openHelpHint() {
-  toast('Astuce : glissez le doigt sur une courbe pour voir l’historique', icons.chev);
+  toast('Astuce : glissez le doigt sur une courbe pour voir l’historique', icons.tip);
 }
 
 // ============================================================== GLOBAL ====
