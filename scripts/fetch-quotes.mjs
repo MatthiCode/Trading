@@ -19,7 +19,7 @@ async function yahoo(p) {
         signal: AbortSignal.timeout(10_000),
       });
       if (res.status === 404) return await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 150).replace(/\s+/g, ' ')}`);
       return await res.json();
     } catch (err) {
       lastErr = err;
@@ -70,6 +70,11 @@ results.forEach((r, k) => {
 });
 const ok = Object.keys(quotes).length;
 console.log(`${ok}/${symbols.length} cours récupérés`);
-for (const [s, e] of Object.entries(errors)) console.warn(`  échec ${s} : ${e}`);
-if (!ok) process.exit(1);
+// Annotations GitHub : la cause des échecs est visible dans le résumé de la tâche
+const errs = Object.entries(errors);
+errs.slice(0, 5).forEach(([s, e]) => console.log(`::warning title=Échec ${s}::${String(e).slice(0, 300)}`));
+if (!ok) {
+  console.log(`::error title=Aucun cours récupéré::${errs[0]?.[1] || 'cause inconnue'}`);
+  process.exit(1);
+}
 await writeFile(path.join(OUT, 'quotes.json'), JSON.stringify({ t: Date.now(), quotes, errors }));
