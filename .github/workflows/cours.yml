@@ -2,16 +2,10 @@
 # L'app (GitHub Pages) les lit ensuite via raw.githubusercontent.com.
 name: Cours du marché
 
+# Planification désactivée : Yahoo Finance refuse les requêtes venant des
+# serveurs de GitHub (HTTP 429). Lancement manuel uniquement.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
-  push:
-    paths:
-      - 'scripts/**'
-      - 'public/js/market.js'
-      - 'public/js/catalog.js'
-      - '.github/workflows/cours.yml'
 
 permissions:
   contents: write
