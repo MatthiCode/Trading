@@ -54,5 +54,28 @@
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
     <script type="module" src="./js/app.js"></script>
+    <script>
+      // Filet de sécurité : si l'app ne démarre pas, on le dit au lieu d'afficher une page vide.
+      (function () {
+        function fail(detail) {
+          if (window.__appStarted || document.getElementById('boot-error')) return;
+          var v = document.getElementById('view');
+          var d = document.createElement('div');
+          d.id = 'boot-error';
+          d.className = 'empty';
+          d.style.marginTop = '40px';
+          d.innerHTML =
+            '<h3>L’application n’a pas pu démarrer</h3><p>Rechargez la page. Si le problème persiste, mettez à jour votre navigateur.</p>' +
+            '<button class="btn small" onclick="location.reload()">Recharger</button>' +
+            (detail ? '<p style="margin-top:16px;font-size:12px;word-break:break-word">' + String(detail).replace(/[<>&]/g, '') + '</p>' : '');
+          v && v.appendChild(d);
+        }
+        window.addEventListener('error', function (e) { fail(e.message); });
+        setTimeout(function () { fail('Délai de démarrage dépassé'); }, 8000);
+      })();
+    </script>
+    <script nomodule>
+      document.getElementById('view').innerHTML = '<p style="padding:40px 0">Votre navigateur est trop ancien pour cette application. Mettez-le à jour.</p>';
+    </script>
   </body>
 </html>

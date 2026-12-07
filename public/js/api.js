@@ -5,15 +5,17 @@
 //                     les cours lui-même (voir sources.js)
 import { createMarket } from './market.js';
 import * as sources from './sources.js';
+import * as snap from './snapshot.js';
 
 const listeners = new Set();
 export const prices = new Map(); // symbol → quote
-export const status = { online: true, demo: false, mode: null, lastUpdate: 0, error: null };
+export const status = { online: true, demo: false, mode: null, delayed: false, lastUpdate: 0, error: null };
 
 const wanted = new Map(); // owner → Set(symbols)
 let timer = null;
 let inflight = null;
-let market = null;
+let relayMarket = null; // Yahoo via relais publics (secours)
+let cryptoMarket = null; // Binance en direct
 
 async function getJSON(url) {
   const res = await fetch(url, { cache: 'no-store' });
@@ -37,7 +39,9 @@ export function init() {
       /* pas de serveur : hébergement statique */
     }
     status.mode = 'browser';
-    market = createMarket({ yahoo: sources.yahoo, binance: sources.binance, quoteTtl: 15_000 });
+    relayMarket = createMarket({ yahoo: sources.yahoo, quoteTtl: 15_000 });
+    const noYahoo = () => Promise.reject(new Error('Binance seulement'));
+    cryptoMarket = createMarket({ yahoo: noYahoo, binance: sources.binance, quoteTtl: 10_000 });
     return status.mode;
   })();
   return modePromise;
@@ -76,7 +80,7 @@ async function fetchQuotes(symbols) {
     }
     return out;
   }
-  const results = await Promise.allSettled(symbols.map((s) => market.quote(s)));
+  const results = await Promise.allSettled(symbols.map(browserQuote));
   const out = {};
   results.forEach((r, i) => r.status === 'fulfilled' && (out[symbols[i]] = r.value));
   if (symbols.length && !Object.keys(out).length) {
@@ -136,12 +140,53 @@ export async function getChart(symbol, range) {
   const data =
     (await init()) === 'server'
       ? await getJSON(`./api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`)
-      : await market.chart(symbol, range);
+      : await browserChart(symbol, range);
   chartCache.set(key, { t: Date.now(), data });
   return data;
 }
 
 export async function search(q) {
   if ((await init()) === 'server') return (await getJSON(`./api/search?q=${encodeURIComponent(q)}`)).results || [];
-  return market.search(q);
+  return relayMarket.search(q);
+}
+
+// ---------------------------------------------------- mode navigateur ----
+// Ordre des sources : Binance en direct (crypto) → instantané GitHub Actions
+// (toutes les 5 min) → Yahoo via relais publics.
+const isCrypto = (s) => /-EUR$/.test(s);
+
+async function browserQuote(symbol) {
+  if (isCrypto(symbol)) {
+    try {
+      return await cryptoMarket.quote(symbol);
+    } catch {
+      /* on passe à la suite */
+    }
+  }
+  const data = await snap.snapshot();
+  const q = data?.quotes?.[symbol];
+  // Un instantané de plus de 2 h signifie que la mise à jour automatique est en panne
+  if (q && Date.now() - data.t < 2 * 3600e3) {
+    if (!isCrypto(symbol)) status.delayed = true;
+    return { ...q, snapshotAt: data.t };
+  }
+  try {
+    return await relayMarket.quote(symbol);
+  } catch (err) {
+    if (q) return { ...q, snapshotAt: data.t };
+    throw err;
+  }
+}
+
+async function browserChart(symbol, range) {
+  if (isCrypto(symbol)) {
+    try {
+      return await cryptoMarket.chart(symbol, range);
+    } catch {
+      /* on passe à la suite */
+    }
+  }
+  const c = await snap.chart(symbol, range);
+  if (c?.points?.length) return c;
+  return relayMarket.chart(symbol, range);
 }

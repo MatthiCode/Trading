@@ -1076,7 +1076,7 @@ function openHelp() {
     <p class="lead">Un jeu pour apprendre à investir, sans risquer un centime.</p>
     <ol class="help-list">
       <li><span class="n">1</span><div><b>1 000 € virtuels</b><span>C’est votre capital de départ. Impossible d’en ajouter : il ne grandit que grâce à vos placements.</span></div></li>
-      <li><span class="n">2</span><div><b>Les vrais cours, en direct</b><span>ETF, actions, crypto et matières premières suivent le marché réel (mise à jour toutes les 10 à 20 s, jusqu’à 15 min de différé selon la place). Tout est converti en euros.</span></div></li>
+      <li><span class="n">2</span><div><b>Les vrais cours, en direct</b><span>ETF, actions, crypto et matières premières suivent le marché réel (crypto en direct ; actions et ETF rafraîchis toutes les 5 min environ sur la version en ligne). Tout est converti en euros.</span></div></li>
       <li><span class="n">3</span><div><b>Achetez au montant</b><span>Choisissez combien d’euros investir : les fractions de parts sont autorisées. Aucuns frais.</span></div></li>
       <li><span class="n">4</span><div><b>Récap chaque jour à midi</b><span>Vos gains ou pertes depuis le dernier récap, vos meilleurs et moins bons placements.</span></div></li>
       <li><span class="n">5</span><div><b>À zéro ? On recommence</b><span>Si votre portefeuille tombe sous 1 €, vous êtes recrédité de 1 000 € et une nouvelle partie commence.</span></div></li>
@@ -1191,7 +1191,16 @@ function openHelpHint() {
 function updateStatus() {
   const pill = $('#live-pill');
   pill.classList.toggle('off', !api.status.online);
-  pill.querySelector('span').textContent = api.status.online ? (api.status.demo ? 'Démo' : 'Direct') : 'Hors ligne';
+  pill.querySelector('span').textContent = !api.status.online
+    ? 'Hors ligne'
+    : api.status.demo
+      ? 'Démo'
+      : api.status.delayed
+        ? 'Différé'
+        : 'Direct';
+  pill.title = api.status.delayed
+    ? 'Actions et ETF : cours mis à jour toutes les 5 minutes. Crypto : en direct.'
+    : 'Cours en direct';
   const banner = $('#banner');
   if (!api.status.online) {
     banner.hidden = false;
@@ -1230,6 +1239,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 if (!state.onboarded) onboarding();
 route();
 api.init().then(updateStatus);
+window.__appStarted = true;
+document.getElementById('boot-error')?.remove();
 // Portefeuille sans position : on peut vérifier tout de suite
 if (store.holdings(api.prices).complete) {
   checkZero();

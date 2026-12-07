@@ -22,8 +22,15 @@ function preferred() {
   return Number.isInteger(i) && i >= 0 && i < RELAYS.length ? i : 1;
 }
 
+function timeoutSignal(ms) {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+
 async function getJSON(url, timeout) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeout), cache: 'no-store' });
+  const res = await fetch(url, { signal: timeoutSignal(timeout), cache: 'no-store' });
   const text = await res.text();
   let json;
   try {
