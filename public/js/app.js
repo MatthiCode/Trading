@@ -528,7 +528,14 @@ function renderMarkets() {
     for (const row of $$('#mlist .row')) {
       const sym = row.dataset.sym;
       const q = api.prices.get(sym);
-      if (!q) continue;
+      if (!q) {
+        const fail = api.failures.get(sym);
+        if (fail) {
+          row.querySelector('[data-k="price"]').textContent = '—';
+          row.querySelector('[data-k="change"]').textContent = fail.status === 404 ? 'Introuvable' : 'Indisponible';
+        }
+        continue;
+      }
       const priceEl = row.querySelector('[data-k="price"]');
       const old = priceEl._v;
       priceEl._v = q.price;
@@ -655,13 +662,15 @@ function renderAsset(symbol) {
       chart.set(data.points.map((p) => [...p]), { baseline: r === '1d' ? data.prevClose : null, animate });
       update();
     } catch (err) {
-      $('#achart').innerHTML = `<div class="chart-empty">Graphique indisponible.<br>${f.esc(err.message)}</div>`;
+      if ($('#achart')) $('#achart').innerHTML = `<div class="chart-empty">Graphique indisponible.<br>${f.esc(err.message)}</div>`;
     }
   }
 
   function update(changed) {
     q = api.prices.get(symbol);
     if (!q) return;
+    // Le cours est arrivé après le message « indisponible » : on réaffiche la fiche
+    if (!$('#a-price')) return route();
     $('#buy-btn').disabled = false;
     $('#topbar-title').textContent = nameOf(symbol, q);
     $('.asset-name').textContent = nameOf(symbol, q);
@@ -725,10 +734,12 @@ function renderAsset(symbol) {
 
   api.watch('asset', [symbol]);
   api.refresh([symbol]).then(() => {
-    if (!api.prices.get(symbol)) {
-      view.innerHTML = `<div class="empty" style="margin-top:40px"><h3>Actif introuvable</h3><p>Impossible d’obtenir le cours de « ${f.esc(symbol)} ».</p><a class="btn small" href="#/marches">Retour aux marchés</a></div>`;
-      $('#topbar-title').textContent = '';
-    }
+    if (api.prices.get(symbol) || location.hash !== `#/actif/${encodeURIComponent(symbol)}`) return;
+    const notFound = api.failures.get(symbol)?.status === 404;
+    view.innerHTML = notFound
+      ? `<div class="empty" style="margin-top:40px"><h3>Actif introuvable</h3><p>Aucun cours n’existe pour « ${f.esc(symbol)} ».</p><a class="btn small" href="#/marches">Retour aux marchés</a></div>`
+      : `<div class="empty" style="margin-top:40px"><h3>Cours indisponible pour le moment</h3><p>Le prix de ${f.esc(nameOf(symbol))} n’arrive pas. Réessayez dans un instant.</p><button class="btn small" id="retry">Réessayer</button></div>`;
+    $('#retry')?.addEventListener('click', () => route());
   });
   update();
   loadChart(true);
@@ -1190,9 +1201,11 @@ function openHelpHint() {
 // ============================================================== GLOBAL ====
 function updateStatus() {
   const pill = $('#live-pill');
-  pill.classList.toggle('off', !api.status.online);
+  pill.classList.toggle('off', !api.status.online || api.status.unavailable > 0);
   pill.querySelector('span').textContent = !api.status.online
     ? 'Hors ligne'
+    : api.status.unavailable > 0 && !api.status.demo
+      ? 'Incomplet'
     : api.status.demo
       ? 'Démo'
       : api.status.delayed
@@ -1202,7 +1215,10 @@ function updateStatus() {
     ? 'Actions et ETF : cours mis à jour toutes les 5 minutes. Crypto : en direct.'
     : 'Cours en direct';
   const banner = $('#banner');
-  if (!api.status.online) {
+  if (api.status.online && api.status.unavailable > 0 && !api.status.demo) {
+    banner.hidden = false;
+    banner.textContent = 'Certains cours n’arrivent pas pour le moment. Nouvelle tentative automatique…';
+  } else if (!api.status.online) {
     banner.hidden = false;
     banner.textContent =
       api.status.mode === 'browser'

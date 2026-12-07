@@ -9,11 +9,10 @@ import * as snap from './snapshot.js';
 
 const listeners = new Set();
 export const prices = new Map(); // symbol → quote
-export const status = { online: true, demo: false, mode: null, delayed: false, lastUpdate: 0, error: null };
+export const status = { online: true, demo: false, mode: null, delayed: false, unavailable: 0, lastUpdate: 0, error: null };
 
 const wanted = new Map(); // owner → Set(symbols)
 let timer = null;
-let inflight = null;
 let relayMarket = null; // Yahoo via relais publics (secours)
 let cryptoMarket = null; // Binance en direct
 
@@ -69,51 +68,75 @@ function allWanted() {
   return [...s];
 }
 
-async function fetchQuotes(symbols) {
-  if ((await init()) === 'server') {
-    const out = {};
+export const failures = new Map(); // symbol → { message, status }
+
+function setQuote(sym, q) {
+  q.prevPrice = prices.get(sym)?.price;
+  prices.set(sym, q);
+  failures.delete(sym);
+}
+
+function updateOnline(anyOk) {
+  status.online = anyOk || prices.size > 0;
+  status.unavailable = [...failures.values()].filter((f) => f.status !== 404).length;
+  status.lastUpdate = Date.now();
+}
+
+// Mode serveur : un seul appel groupé
+async function refreshServer(symbols) {
+  try {
     for (let i = 0; i < symbols.length; i += 40) {
       const chunk = symbols.slice(i, i + 40);
       const data = await getJSON(`./api/quotes?symbols=${encodeURIComponent(chunk.join(','))}`);
       status.demo = !!data.demo;
-      Object.assign(out, data.quotes || {});
-    }
-    return out;
-  }
-  const results = await Promise.allSettled(symbols.map(browserQuote));
-  const out = {};
-  results.forEach((r, i) => r.status === 'fulfilled' && (out[symbols[i]] = r.value));
-  if (symbols.length && !Object.keys(out).length) {
-    throw new Error(results.find((r) => r.status === 'rejected')?.reason?.message || 'Marchés injoignables');
-  }
-  return out;
-}
-
-export async function refresh(symbols = allWanted()) {
-  if (!symbols.length) return;
-  if (inflight) return inflight;
-  inflight = (async () => {
-    try {
-      const quotes = await fetchQuotes(symbols);
       const changed = new Set();
-      for (const [sym, q] of Object.entries(quotes)) {
-        q.prevPrice = prices.get(sym)?.price;
-        prices.set(sym, q);
+      for (const [sym, q] of Object.entries(data.quotes || {})) {
+        setQuote(sym, q);
         changed.add(sym);
       }
-      status.online = true;
-      status.error = null;
-      status.lastUpdate = Date.now();
+      for (const [sym, message] of Object.entries(data.errors || {})) {
+        failures.set(sym, { message, status: /introuvable|not found|no data/i.test(message) ? 404 : 0 });
+      }
+      updateOnline(changed.size > 0);
       emit(changed);
-    } catch (err) {
-      status.online = false;
-      status.error = err.message;
-      emit(new Set());
-    } finally {
-      inflight = null;
     }
-  })();
-  return inflight;
+  } catch (err) {
+    for (const s of symbols) if (!prices.has(s)) failures.set(s, { message: err.message, status: 0 });
+    status.online = false;
+    status.error = err.message;
+    emit(new Set());
+  }
+}
+
+// Mode navigateur : chaque cours est affiché dès qu'il arrive
+const pending = new Map(); // symbol → promesse en cours
+function loadOne(sym) {
+  if (pending.has(sym)) return pending.get(sym);
+  const p = browserQuote(sym)
+    .then(
+      (q) => {
+        setQuote(sym, q);
+        updateOnline(true);
+        emit(new Set([sym]));
+        return true;
+      },
+      (err) => {
+        failures.set(sym, { message: err.message, status: err.status || 0 });
+        updateOnline(false);
+        emit(new Set([sym]));
+        return false;
+      },
+    )
+    .finally(() => pending.delete(sym));
+  pending.set(sym, p);
+  return p;
+}
+
+/** Rafraîchit les cours demandés (par défaut, ceux de tous les écrans ouverts). */
+export async function refresh(symbols = allWanted()) {
+  if (!symbols.length) return;
+  if ((await init()) === 'server') return refreshServer(symbols);
+  await Promise.all(symbols.map(loadOne));
 }
 
 export async function startPolling() {

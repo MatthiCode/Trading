@@ -69,13 +69,15 @@ export function yahoo(path) {
     const first = preferred();
     const order = [first, ...RELAYS.map((_, i) => i).filter((i) => i !== first)];
     const now = Date.now();
+    const usable = order.filter((i) => (down.get(i) || 0) <= now);
+    // Tous les relais ont échoué récemment : on n'attend pas, on réessaiera plus tard
+    if (!usable.length) throw new Error('Relais de cours indisponibles');
     let lastErr;
     let attempt = 0;
-    for (const i of order) {
-      if ((down.get(i) || 0) > now && i !== first) continue;
+    for (const i of usable) {
       const url = RELAYS[i].wrap(YAHOO_HOSTS[attempt++ % 2] + path);
       try {
-        const { json } = await getJSON(url, i === first ? 7000 : 6000);
+        const { json } = await getJSON(url, 5000);
         if (!looksLikeYahoo(json)) throw new Error('Réponse inattendue du relais');
         if (i !== first) localStorage.setItem(PREF_KEY, String(i));
         down.delete(i);

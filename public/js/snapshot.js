@@ -42,7 +42,10 @@ export function snapshot() {
       quotesAt = Date.now();
       return d;
     })
-    .catch(() => quotes) // en cas d'échec, on garde le précédent
+    .catch(() => {
+      quotesAt = Date.now(); // pas de nouvel essai avant une minute
+      return quotes; // en cas d'échec, on garde le précédent
+    })
     .finally(() => (quotesLoading = null));
   return quotesLoading;
 }
